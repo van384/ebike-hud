@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#060708">
+<meta name="mobile-web-app-capable" content="yes">
+<title>E-bike HUD dashboard</title>
+<meta name="claude:search" content="A sci-fi cockpit dashboard for an electric bike that runs on a tablet or phone using only the device's own GPS, gyroscope and compass. It has a glowing segmented speedometer, a tilted heading-up 3D navigation map with buildings, river and bike path, an attitude ball for lean and grade, a g-force meter with automatic brake light, ring gauges for trip stats, and an IMU calibration screen. Works in landscape and portrait like a starship HUD.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:dark;--bg:#04070a;--pan:#08111a;--line:#1b4f66;--edge:#22c4f2;--ink:#f2f8fb;--dim:#86a0ae;--hud:#38e8ff;--ice:#8ab8ff;--org:#ff8a3d;--warn:#ff3d5a;--glow:0 0 8px #38e8ff88;--gap:clamp(6px,1.2vmin,12px)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg)}
+body{color:var(--ink);font:15px/1.25 "Chakra Petch",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+.lab{font-size:clamp(11px,1.5vmin,13px);color:var(--dim)}
+.v{font-weight:600;font-variant-numeric:tabular-nums;text-shadow:var(--glow);font-size:clamp(16px,3vmin,26px)}
+button{font-family:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{position:fixed;inset:0;display:grid;gap:var(--gap);padding:var(--gap) calc(var(--gap) + env(safe-area-inset-right)) calc(var(--gap) + env(safe-area-inset-bottom)) calc(var(--gap) + env(safe-area-inset-left));
+ grid-template:"bar bar bar" auto "spd nav imu" minmax(0,1fr) "rng rng rng" auto / minmax(0,.95fr) minmax(0,1.5fr) minmax(0,1.15fr);
+ background:radial-gradient(ellipse at 50% 30%,#0d1a24 0,transparent 70%),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48'%3E%3Cpath d='M14 0l14 8v16l-14 8L0 24V8z M14 32v16' fill='none' stroke='%23ffffff' stroke-opacity='.035'/%3E%3C/svg%3E"),var(--bg)}
+#app::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,#ffffff07 0 1px,transparent 1px 3px);box-shadow:inset 0 0 120px #000;z-index:30}
+@media (orientation:portrait){#app{grid-template:"bar bar" auto "spd imu" auto "nav nav" minmax(0,1fr) "rng rng" auto / minmax(0,1fr) minmax(0,1fr)}}
+.pan{position:relative;background:linear-gradient(180deg,#0a1722 0,#060c12 100%);border:1.5px solid color-mix(in srgb,var(--c,var(--edge)) 75%,transparent);border-radius:12px;padding:clamp(8px,1.4vmin,14px);overflow:hidden;box-shadow:0 0 14px color-mix(in srgb,var(--c,var(--edge)) 30%,transparent),inset 0 0 26px color-mix(in srgb,var(--c,var(--edge)) 10%,transparent)}
+.pan::before,.pan::after{content:"";position:absolute;height:3px;width:56px;border-radius:2px;background:var(--c,var(--edge));box-shadow:0 0 10px var(--c,var(--edge));pointer-events:none;z-index:7}
+.pan::before{top:0;left:18px}
+.pan::after{bottom:0;right:18px}
+.ttl{font-size:clamp(11px,1.5vmin,13px);font-weight:700;color:#d8eef7;display:flex;gap:8px;align-items:center;white-space:nowrap}
+.ttl::before{content:"";width:7px;height:7px;background:var(--c,var(--edge));box-shadow:0 0 8px var(--c,var(--edge));transform:rotate(45deg)}
+</style>
+<div id="app">
+
+<style>
+.bar{grid-area:bar;display:flex;align-items:center;gap:clamp(6px,1.4vmin,12px);padding:6px 12px;flex-wrap:nowrap;border:1.5px solid #22c4f2bb;border-radius:12px;background:linear-gradient(180deg,#0a1722,#060c12);box-shadow:0 0 14px #22c4f24d,inset 0 0 20px #22c4f21a}
+.logo{font-weight:700;font-style:italic;letter-spacing:.02em;font-size:clamp(17px,3.2vmin,24px);color:#bff4ff;text-shadow:0 0 12px var(--hud);white-space:nowrap}
+.chip{font-size:12px;font-weight:600;padding:4px 12px;border:1px solid var(--line);border-radius:7px;color:var(--dim);white-space:nowrap;background:#0a1620}
+.chip.on{color:#9ff1ff;border-color:var(--edge);box-shadow:0 0 8px #22c4f255}
+.chip.bad{color:#ff6b7f;border-color:#ff3d5a;box-shadow:0 0 8px #ff3d5a55}
+.sp{flex:1}
+.clock{font-size:clamp(16px,3vmin,22px)}
+.btn{min-height:40px;min-width:44px;padding:0 12px;white-space:nowrap;background:transparent;border:1px solid var(--line);color:var(--hud);font-weight:700;font-size:13px;cursor:pointer;border-radius:8px;background:#0a1620}
+.btn.pri{background:#0f3a4f;color:#c9f6ff;border-color:var(--edge);box-shadow:0 0 10px #22c4f266}
+.btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media (max-width:560px){.chip.opt,.clock{display:none}.btn{padding:0 9px}.logo{font-size:15px}}
+@media (max-width:380px){#modeChip{display:none}}
+</style>
+<header class="bar">
+  <span class="logo">VELO//HUD</span>
+  <span class="chip on" id="modeChip">SIM RIDE</span>
+  <span class="chip opt" id="gpsChip">GPS —</span>
+  <span class="chip opt" id="imuChip">IMU —</span>
+  <span class="sp"></span>
+  <span class="v clock" id="clock">--:--</span>
+  <button class="btn pri" id="liveBtn">GO LIVE</button>
+  <button class="btn" id="calBtn" aria-label="Calibrate IMU">CAL</button>
+  <button class="btn" id="fsBtn" aria-label="Full screen">FULL</button>
+</header>
+
+<style>
+.spd{grid-area:spd;display:flex;flex-direction:column;gap:6px}
+.gauge{flex:1;min-height:0;position:relative}
+.gauge svg{position:absolute;inset:0;width:100%;height:100%}
+.ring1{animation:spin 30s linear infinite;transform-origin:150px 140px}
+.ring2{animation:spin 18s linear infinite reverse;transform-origin:150px 140px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spdnum{font-size:80px;font-weight:700;font-style:italic;fill:#fff;filter:drop-shadow(0 0 10px #38e8ff)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.stats>div{border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:#07111a}
+.ic{width:13px;height:13px;margin-right:4px;vertical-align:-2px;fill:none;stroke:var(--edge);stroke-width:1.5}
+@media (orientation:portrait){.spd{min-height:clamp(200px,32vh,330px)}}
+</style>
+<section class="pan spd" aria-label="Speed">
+  <div class="ttl">PRIMARY · SPEED</div>
+  <div class="gauge">
+    <svg viewBox="0 0 300 260" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <defs><linearGradient id="spG" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#1a8fd6"/><stop offset=".6" stop-color="#38e8ff"/><stop offset="1" stop-color="#c8fbff"/></linearGradient>
+      <radialGradient id="dial"><stop offset="0" stop-color="#0d2230"/><stop offset="1" stop-color="#050a0f"/></radialGradient></defs>
+      <g class="ring1"><circle cx="150" cy="135" r="132" fill="none" stroke="#38e8ff" stroke-opacity=".3" stroke-dasharray="2 9 46 9"/></g>
+      <circle cx="150" cy="135" r="92" fill="url(#dial)" stroke="#1b4f66"/>
+      <g class="ring2"><circle cx="150" cy="135" r="86" fill="none" stroke="#8ab8ff" stroke-opacity=".25" stroke-dasharray="20 6 2 6"/></g>
+      <path id="spTrack" fill="none" stroke="#112230" stroke-width="15" stroke-linecap="round"/>
+      <path id="spFill" fill="none" stroke="url(#spG)" stroke-width="15" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" style="filter:drop-shadow(0 0 6px #38e8ff)"/>
+      <path id="spRed" fill="none" stroke="#ff2d4a" stroke-width="4" style="filter:drop-shadow(0 0 5px #ff2d4a)"/>
+      <g id="spTicks"></g>
+      <g id="needle"><line x1="150" y1="135" x2="150" y2="22" stroke="#fff" stroke-width="3" stroke-linecap="round" style="filter:drop-shadow(0 0 5px #9ff1ff)"/></g>
+      <circle cx="150" cy="135" r="7" fill="#0a1620" stroke="#9ff1ff" stroke-width="2"/>
+      <text x="150" y="160" text-anchor="middle" class="spdnum" id="spd">0</text>
+      <text x="150" y="182" text-anchor="middle" fill="#86a0ae" font-size="13" font-weight="600">KM/H</text>
+      <rect x="104" y="208" width="92" height="24" rx="12" fill="#2a0810" stroke="#ff2d4a" stroke-width="1.6" id="limBox" style="filter:drop-shadow(0 0 5px #ff2d4a)"/>
+      <text x="150" y="225" text-anchor="middle" fill="#ff6b7f" font-size="13" font-weight="700" id="lim">LIMIT 25</text>
+    </svg>
+  </div>
+  <div class="stats">
+    <div><div class="lab"><svg class="ic" viewBox="0 0 16 16"><path d="M1 13 L6 5 L9 9 L11 6 L15 13 Z"/></svg>ALT</div><div class="v" id="alt">-- m</div></div>
+    <div><div class="lab"><svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4"/></svg>HDG</div><div class="v" id="hdg">---°</div></div>
+    <div><div class="lab"><svg class="ic" viewBox="0 0 16 16"><path d="M5 5 L11 11 M3 7 L7 3 L9 5 L5 9 Z M9 11 L11 9 L13 11 L11 13 Z M10 3 a3 3 0 0 1 3 3"/></svg>GPS</div><div class="v" id="acc">SIM</div></div>
+  </div>
+</section>
+
+<style>
+.nav{grid-area:nav;padding:0;--c:var(--hud)}
+.nav .ttl{position:absolute;top:10px;left:14px;z-index:6}
+.view{position:absolute;inset:0;overflow:hidden;perspective:800px;background:#060d13}
+.tilt{position:absolute;left:-30%;right:-30%;top:-8%;bottom:-32%;transform:rotateX(48deg);transform-origin:50% 50%}
+.tilt svg{position:absolute;inset:0;width:100%;height:100%}
+#lrot{position:absolute;left:50%;top:50%;width:200vmax;height:200vmax;margin:-100vmax 0 0 -100vmax;display:none}
+#lmap{position:absolute;inset:0;background:#070809}
+#lmap .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) grayscale(.55) brightness(.8) contrast(1.15)}
+.sky{position:absolute;left:0;right:0;top:0;height:30%;background:linear-gradient(#060d13 20%,transparent);z-index:3;pointer-events:none}
+.me{position:absolute;left:50%;top:62%;width:46px;height:46px;margin:-23px 0 0 -23px;z-index:4;pointer-events:none}
+.turn{position:absolute;top:36px;left:50%;transform:translateX(-50%);z-index:5;display:flex;gap:12px;align-items:center;background:#08141dee;border:1.5px solid var(--edge);border-radius:12px;padding:6px 22px;max-width:92%;box-shadow:0 0 14px #22c4f266}
+.turn svg{width:clamp(34px,6vmin,50px);height:clamp(34px,6vmin,50px);flex:none}
+.turn .v{font-size:clamp(20px,4vmin,32px)}
+.tname{font-size:clamp(12px,1.7vmin,14px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tape{position:absolute;left:0;right:0;bottom:40px;height:28px;overflow:hidden;z-index:5;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#07111acc}
+.tape div{position:absolute;top:5px;white-space:nowrap;font-size:13px;color:var(--dim)}
+.tape::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;background:var(--hud);box-shadow:var(--glow)}
+.eta{position:absolute;left:0;right:0;bottom:0;height:40px;z-index:5;display:flex;justify-content:space-around;align-items:center;gap:8px;background:#07111a;border-top:1px solid #1b4f66;padding:0 8px;font-size:13px}
+.eta .v{font-size:clamp(14px,2.4vmin,19px)}
+.osm{position:absolute;right:6px;bottom:72px;z-index:6;font-size:11px;color:var(--dim);display:none}
+.osm a{color:var(--dim)}
+.wait{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;display:none;text-align:center;font-weight:700;font-size:clamp(16px,3vmin,24px);color:var(--hud);text-shadow:var(--glow);animation:fl 1s steps(2) infinite}
+.wait span{display:block;font-size:13px;color:var(--dim);font-weight:400;text-shadow:none}
+.zoom{position:absolute;right:10px;top:40px;z-index:6;display:flex;flex-direction:column;gap:6px}
+@media (max-height:520px) and (orientation:landscape){.tape{display:none}.eta{height:32px}.osm{bottom:36px}.turn{top:30px;padding:4px 18px}.zoom{display:none}}
+@media (orientation:portrait) and (max-width:620px){.zoom{top:96px}}
+</style>
+<section class="pan nav" aria-label="Navigation">
+  <div class="view" id="view">
+    <div class="tilt" id="tilt">
+      <svg id="vmap" aria-label="Map"><defs>
+        <pattern id="pk" width="14" height="14" patternUnits="userSpaceOnUse"><rect width="14" height="14" fill="#08241f"/><circle cx="7" cy="7" r="1.4" fill="#2b6b55" opacity=".6"/></pattern>
+        <pattern id="wv" width="40" height="16" patternUnits="userSpaceOnUse"><rect width="40" height="16" fill="#05213a"/><path d="M0 8 q10 -6 20 0 t20 0" fill="none" stroke="#1c5f8a" stroke-width="1" opacity=".5"/></pattern>
+      </defs><g id="world"></g></svg>
+      <div id="lrot"><div id="lmap"></div></div>
+    </div>
+    <div class="sky"></div>
+    <svg class="me" viewBox="-23 -23 46 46" aria-hidden="true"><circle r="20" fill="none" stroke="#38e8ff" stroke-opacity=".5" stroke-dasharray="3 4"/><path d="M0 -15 L11 12 L0 6 L-11 12 Z" fill="#fff" stroke="#38e8ff" stroke-width="2.5"/></svg>
+    <div class="turn"><svg viewBox="0 0 48 48" aria-hidden="true"><g id="arrowg" fill="none" stroke="#38e8ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(0 0 5px #38e8ff)"><path id="arTurn" d="M34 44 V24 Q34 14 24 14 H10 M18 6 L10 14 L18 22"/><path id="arUp" d="M24 44 V8 M14 18 L24 8 L34 18" style="display:none"/></g></svg>
+      <div><div class="v" id="tdist">-- m</div><div class="tname" id="tname">Calculating route</div></div></div>
+    <div class="zoom"><button class="btn" id="zin" aria-label="Zoom in">+</button><button class="btn" id="zout" aria-label="Zoom out">−</button></div>
+    <div class="wait" id="wait">ACQUIRING GPS…<span>Go outside with a clear view of the sky</span></div>
+    <div class="osm" id="osm">© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></div>
+    <div class="tape" aria-hidden="true"><div id="tape"></div></div>
+    <div class="eta" id="eta"></div>
+  </div>
+  <div class="ttl">NAV · HEADING UP</div>
+</section>
+
+<style>
+.imu{grid-area:imu;display:flex;flex-direction:column;gap:6px}
+.pfd{flex:1;min-height:0;position:relative}
+.pfd svg{position:absolute;inset:0;width:100%;height:100%}
+.pfd text{font-family:"Chakra Petch",sans-serif}
+.rd3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.rd3>div{border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:#07111a}
+.brk2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:stretch}
+.brk2>div:last-child{border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:#07111a}
+.brake{text-align:center;font-weight:700;font-size:clamp(14px,2.4vmin,19px);border:1.5px solid var(--line);border-radius:8px;color:#4a6676;padding:6px;background:repeating-linear-gradient(135deg,#0a1620 0 8px,#0d1c28 8px 16px)}
+.brake.on{background:var(--warn);border-color:var(--warn);color:#fff;box-shadow:0 0 16px var(--warn);animation:fl .4s steps(2) infinite}
+@keyframes fl{50%{opacity:.6}}
+@media (orientation:portrait){.imu{min-height:clamp(220px,34vh,340px)}}
+@media (orientation:portrait) and (max-width:620px){.imu .v{font-size:14px}.spd,.imu{min-height:0!important;height:clamp(240px,38vh,320px)}.brk2{grid-template-columns:1fr}.brk2>div:last-child{display:none}}
+</style>
+<section class="pan imu" aria-label="Primary flight display">
+  <div class="ttl">PFD · ATTITUDE · ALTITUDE</div>
+  <div class="pfd">
+    <svg viewBox="0 0 300 262" preserveAspectRatio="xMidYMid meet" aria-label="Attitude, speed tape, altitude tape and heading">
+      <defs>
+        <clipPath id="attC"><rect x="64" y="26" width="172" height="186" rx="16"/></clipPath>
+        <clipPath id="spdC"><rect x="6" y="26" width="52" height="186"/></clipPath>
+        <clipPath id="altC"><rect x="242" y="26" width="52" height="186"/></clipPath>
+        <clipPath id="hdgC"><rect x="64" y="226" width="172" height="34"/></clipPath>
+        <linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b5fae"/><stop offset="1" stop-color="#3d9be9"/></linearGradient>
+        <linearGradient id="gndG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a5a2e"/><stop offset="1" stop-color="#5a3816"/></linearGradient>
+      </defs>
+      <rect x="0" y="0" width="300" height="262" rx="8" fill="#03070b"/>
+      <g font-size="10" font-weight="700" text-anchor="middle">
+        <rect x="64" y="3" width="40" height="17" rx="4" fill="#0a1a26" stroke="#22c4f2"/><text x="84" y="15" fill="#9ff1ff" id="fma1">SIM</text>
+        <rect x="108" y="3" width="40" height="17" rx="4" fill="#0a1a26" stroke="#22c4f2"/><text x="128" y="15" fill="#9ff1ff" id="fma2">IMU</text>
+        <rect x="152" y="3" width="40" height="17" rx="4" fill="#0a1a26" stroke="#22c4f2"/><text x="172" y="15" fill="#9ff1ff" id="fma3">NAV</text>
+        <rect x="196" y="3" width="40" height="17" rx="4" fill="#0a1a26" stroke="#22c4f2"/><text x="216" y="15" fill="#9ff1ff" id="fma4">ALT</text>
+      </g>
+      <g clip-path="url(#attC)">
+        <g id="pfdH">
+          <rect x="-300" y="-700" width="900" height="818" fill="url(#skyG)"/>
+          <rect x="-300" y="118" width="900" height="818" fill="url(#gndG)"/>
+          <line x1="-300" x2="600" y1="118" y2="118" stroke="#fff" stroke-width="2"/>
+          <g id="ladder" stroke="#fff" stroke-width="1.6" fill="#fff" font-size="10" font-weight="600"></g>
+        </g>
+      </g>
+      <rect x="64" y="26" width="172" height="186" rx="16" fill="none" stroke="#3a3f44" stroke-width="1.5"/>
+      <g id="rollS" stroke="#fff" stroke-width="1.6" fill="none"></g>
+      <path id="pfdPtr" d="M150 48 L143 58 H157 Z" fill="#ffd400" stroke="#000" stroke-width=".8"/>
+      <path d="M150 45 L144 35 H156 Z" fill="none" stroke="#ffd400" stroke-width="1.6"/>
+      <g fill="#111" stroke="#ffd400" stroke-width="2.4">
+        <path d="M92 114 H128 V125 H122 V120 H92 Z"/><path d="M208 114 H172 V125 H178 V120 H208 Z"/>
+        <rect x="146" y="114" width="8" height="8"/>
+      </g>
+      <rect x="6" y="26" width="52" height="186" fill="#2a2e32"/>
+      <g clip-path="url(#spdC)"><g id="spdT" fill="#fff" stroke="#fff" font-size="12" font-weight="600"></g></g>
+      <path d="M4 106 H46 L56 118 L46 130 H4 Z" fill="#000" stroke="#fff" stroke-width="1.5"/>
+      <text x="40" y="123.5" text-anchor="end" fill="#fff" font-size="16" font-weight="700" id="spdRd">0</text>
+      <text x="32" y="20" text-anchor="middle" fill="#ff4fd8" font-size="11" font-weight="700">25</text>
+      <text x="32" y="224" text-anchor="middle" fill="#8b979d" font-size="9">KM/H</text>
+      <rect x="242" y="26" width="52" height="186" fill="#2a2e32"/>
+      <g clip-path="url(#altC)"><g id="altT" fill="#fff" stroke="#fff" font-size="11" font-weight="600"></g></g>
+      <path d="M296 106 H250 L240 118 L250 130 H296 Z" fill="#000" stroke="#fff" stroke-width="1.5"/>
+      <text x="292" y="123.5" text-anchor="end" fill="#33e07a" font-size="15" font-weight="700" id="altRd">0</text>
+      <text x="268" y="20" text-anchor="middle" fill="#33e07a" font-size="10" font-weight="700">ALT</text>
+      <text x="268" y="224" text-anchor="middle" fill="#8b979d" font-size="9" id="altSrc">GPS · M</text>
+      <rect x="64" y="226" width="172" height="34" fill="#2a2e32"/>
+      <g clip-path="url(#hdgC)"><g id="hdgT" fill="#fff" stroke="#fff" font-size="11" font-weight="600"></g></g>
+      <path d="M150 232 L144 224 H156 Z" fill="#ffd400"/>
+      <rect x="130" y="243" width="40" height="17" rx="3" fill="#000" stroke="#ff6b3d" stroke-width="1.5"/>
+      <text x="150" y="256" text-anchor="middle" fill="#fff" font-size="12" font-weight="700" id="hdgRd">000</text>
+    </svg>
+  </div>
+  <div class="rd3">
+    <div><div class="lab">LEAN</div><div class="v" id="lean">0°</div></div>
+    <div><div class="lab">GRADE</div><div class="v" id="grade">0%</div></div>
+    <div><div class="lab">DECEL</div><div class="v" id="gf">0.00 g</div></div>
+  </div>
+  <div class="brk2">
+    <div class="brake" id="brk">BRAKE</div>
+    <div><div class="lab">G-FORCE</div><div class="v" id="gtot">0.00 g</div></div>
+  </div>
+</section>
+
+
+<style>
+.rng{grid-area:rng;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--gap)}
+.cell{padding:4px 6px 8px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.cell svg{width:clamp(56px,13vmin,112px);height:auto;overflow:visible}
+.cell .lab{color:var(--c);margin-top:-8px;text-align:center;white-space:nowrap;font-weight:700;text-shadow:0 0 6px var(--c)}
+.rg{fill:none;stroke-linecap:round}.rg.bg{stroke:#112230;stroke-width:9}
+.rg.fg{stroke:var(--c);stroke-width:9;filter:drop-shadow(0 0 5px var(--c));transition:stroke-dasharray .4s}
+.rg.in{stroke:#2a3136;stroke-width:1;stroke-dasharray:1 4}
+.gv{fill:#fff;font:700 20px "Chakra Petch",sans-serif}
+.gi{fill:none;stroke:var(--c);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.gu{fill:var(--dim);font:600 11px "Chakra Petch",sans-serif}
+@media (orientation:portrait) and (max-width:700px){.cell{padding:2px 2px 6px}.cell svg{width:clamp(44px,14vw,70px)}.cell .lab{font-size:9px;margin-top:-6px}}
+@media (orientation:landscape) and (max-height:520px){.cell svg{width:clamp(46px,14vh,70px)}.cell .lab{font-size:10px}}
+</style>
+<footer class="rng" id="rng" aria-label="Trip stats"></footer>
+
+<style>
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:50;background:#04171cf2;border:1px solid var(--org);color:var(--ink);padding:10px 16px;max-width:min(92vw,560px);font-size:14px;display:none;box-shadow:0 0 20px #ff8a3d44}
+.toast.show{display:block}
+.boot{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;transition:opacity .5s}
+.boot.gone{opacity:0;pointer-events:none}
+.boot b{font-size:clamp(28px,7vmin,54px);color:var(--hud);text-shadow:0 0 18px var(--hud)}
+.boot p{margin:0;font-size:14px;color:var(--dim);opacity:0;animation:in .2s forwards}
+.boot p:nth-of-type(1){animation-delay:.2s}.boot p:nth-of-type(2){animation-delay:.45s}.boot p:nth-of-type(3){animation-delay:.7s}.boot p:nth-of-type(4){animation-delay:.95s;color:var(--hud)}
+@keyframes in{to{opacity:1}}
+</style>
+<div class="toast" id="toast" role="status"></div>
+<div class="boot" id="boot"><b>VELO//HUD</b><p>GPS LINK ··········· STANDBY</p><p>IMU ················ READY</p><p>NAV GRID ··········· ONLINE</p><p>ALL SYSTEMS NOMINAL</p></div>
+
+<style>
+.dlg{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:#020b0ecc;padding:12px}
+.dlg.open{display:flex}
+.box{width:min(560px,100%);max-height:100%;overflow:auto;background:#04171cf8;border:1px solid var(--ice);padding:18px;display:grid;gap:12px;box-shadow:0 0 40px #8ab8ff33;clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px);--c:var(--ice)}
+.box p{margin:0;color:var(--dim);font-size:14px}
+.live3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.live3>div{border:1px solid var(--line);padding:6px 8px}
+.prog{height:8px;background:#0b2e33}.prog i{display:block;height:100%;width:0;background:var(--ice);box-shadow:0 0 8px var(--ice);transition:width .1s linear}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row .btn{flex:1}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;border-top:1px solid var(--line);font-size:14px}
+.opt input[type=checkbox]{width:22px;height:22px;accent-color:#8ab8ff}
+.opt input[type=range]{flex:1;max-width:220px;accent-color:#8ab8ff}
+#calMsg{color:var(--ink)}
+</style>
+<div class="dlg" id="dlg" role="dialog" aria-label="IMU calibration">
+ <div class="box">
+  <div class="ttl">IMU · CALIBRATION</div>
+  <p>Mount the tablet where it rides. Stand the bike upright on level ground and keep it still, then calibrate. Turn on the sensors first.</p>
+  <div class="live3">
+    <div><div class="lab">LEAN</div><div class="v" id="cLean">--</div></div>
+    <div><div class="lab">GRADE</div><div class="v" id="cGrade">--</div></div>
+    <div><div class="lab">SENSOR</div><div class="v" id="cSens">OFF</div></div>
+  </div>
+  <div class="prog"><i id="cProg"></i></div>
+  <div id="calMsg" aria-live="polite">Step 1: enable sensors.</div>
+  <div class="row">
+    <button class="btn" id="cEnable">ENABLE SENSORS</button>
+    <button class="btn pri" id="cLevel">CALIBRATE LEVEL</button>
+  </div>
+  <label class="opt">Lean source <select id="cSrc" style="min-height:40px;background:#0c0e10;color:var(--ink);border:1px solid var(--line);font:14px inherit;padding:0 8px"><option value="auto">Auto: tilt when stopped, turn rate when riding</option><option value="tilt">Tilt (accelerometer)</option><option value="turn">Turn rate (speed × turning)</option></select></label>
+  <label class="opt">Invert lean (left/right swapped)<input type="checkbox" id="cInvL"></label>
+  <label class="opt">Invert grade (uphill shows downhill)<input type="checkbox" id="cInvG"></label>
+  <label class="opt">Smoothing <input type="range" id="cSmooth" min="0.03" max="0.5" step="0.01"><span id="cSmoothV" class="lab"></span></label>
+  <label class="opt">Brake trigger <input type="range" id="cBrake" min="0.1" max="0.6" step="0.05"><span id="cBrakeV" class="lab"></span></label>
+  <p>No gyroscope (Galaxy Tab A7 Lite)? Grade and braking still come from the accelerometer, and lean is worked out from speed and turn rate while riding. Compass drifting? Move the tablet in a slow figure-8 a few times.</p>
+  <div class="row"><button class="btn" id="cReset">RESET</button><button class="btn" id="cClose">DONE</button></div>
+ </div>
+</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const D=Math.PI/180;
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const sc=(a,k)=>[a[0]*k,a[1]*k,a[2]*k];
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const len=a=>Math.hypot(a[0],a[1],a[2]);
+const nrm=a=>{const l=len(a)||1;return sc(a,1/l)};
+const crs=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+
+// ---------- settings ----------
+const KEY='velohud.cal';
+let CFG={up0:null,invL:false,invG:false,smooth:0.15,brake:0.25};
+try{Object.assign(CFG,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(_){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(CFG))}catch(_){}};
+
+// ---------- state ----------
+const S={mode:'sim',speed:0,alt:0,hdg:0,acc:null,lean:0,grade:0,lon:0,lat:0,brake:false,trip:0,time:0,max:0,maxLean:0,peakG:0};
+let toastT;
+function toast(m,ms=4500){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
+
+// ---------- speed gauge ----------
+const GC=[150,135],ang=v=>(-225+Math.max(0,Math.min(40,v))/40*270)*D,pt=(rr,v)=>[GC[0]+rr*Math.cos(ang(v)),GC[1]+rr*Math.sin(ang(v))];
+const arcD=(rr,v0,v1)=>{const a=pt(rr,v0),b=pt(rr,v1),big=(v1-v0)/40*270>180?1:0;return `M${a[0].toFixed(1)} ${a[1].toFixed(1)} A${rr} ${rr} 0 ${big} 1 ${b[0].toFixed(1)} ${b[1].toFixed(1)}`};
+$('spTrack').setAttribute('d',arcD(104,0,40));$('spFill').setAttribute('d',arcD(104,0,40));$('spRed').setAttribute('d',arcD(121,25,40));
+{const g=[];for(let v=0;v<=40;v+=1){const maj=v%10===0,mid=v%5===0,a=pt(113,v),b=pt(maj?126:mid?122:118,v);
+ g.push(`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${v>25?'#ff6b7f':'#e8f7ff'}" stroke-width="${maj?2.6:1.2}" opacity="${maj||mid?1:.6}"/>`);
+ if(maj){const t=pt(74,v);g.push(`<text x="${t[0]}" y="${t[1]+5}" text-anchor="middle" fill="#e8f7ff" font-size="15" font-weight="600">${v}</text>`)}}
+ $('spTicks').innerHTML=g.join('')}
+
+// ---------- ring gauges ----------
+const RINGS=[['TRIP','km','#38e8ff','M8 22 L11 2 M16 22 L13 2 M12 6v2 M12 12v2 M12 18v2'],['RIDE TIME','','#38e8ff','M12 3a9 9 0 1 0 .01 0 M12 7v5l3 2'],['AVG','km/h','#5aa8ff','M4 17a8 8 0 0 1 16 0 M12 17l4-5'],['MAX','km/h','#5aa8ff','M13 2 L5 14 H12 L11 22 L19 10 H12 Z'],['MAX LEAN','°','#ffa21a','M4 20 H20 M4 20 L16 5 M11 20 a7 7 0 0 0 -2.5 -5.5'],['PEAK G','g','#ffa21a','M2 12 H7 L9 6 L13 18 L15 12 H22']];
+const ARC='M21.7 78.3 A40 40 0 1 1 78.3 78.3';
+$('rng').innerHTML=RINGS.map((r,i)=>`<div class="pan cell" style="--c:${r[2]}"><svg viewBox="0 0 100 100" aria-label="${r[0]}">
+ <circle class="rg in" cx="50" cy="50" r="31"/><path class="rg bg" d="${ARC}" pathLength="100"/>
+ <path class="rg fg" id="rf${i}" d="${ARC}" pathLength="100" stroke-dasharray="0 100"/>
+ <circle id="rd${i}" r="3.5" fill="#fff"/>
+ <g transform="translate(41 21) scale(.75)"><path class="gi" d="${r[3]}"/></g>
+ <text class="gv" id="rv${i}" x="50" y="${r[1]?58:62}" text-anchor="middle">0</text>
+ ${r[1]?`<text class="gu" x="50" y="71" text-anchor="middle">${r[1]}</text>`:''}</svg><div class="lab">${r[0]}</div></div>`).join('');
+function setRing(i,txt,p){p=Math.max(0,Math.min(100,p));$('rv'+i).textContent=txt;$('rf'+i).setAttribute('stroke-dasharray',`${p} 100`);
+ const a=(135+p*2.7)*D;$('rd'+i).setAttribute('cx',50+40*Math.cos(a));$('rd'+i).setAttribute('cy',50+40*Math.sin(a))}
+
+// ---------- PFD static parts ----------
+const PX=3.2,SP=7,AP=2.2,HP=2.4;
+{const L=[];for(const d of [2.5,5,7.5,10,15,20,25,30]){const w=d%5?12:d%10?22:34;for(const sg of [-1,1]){const y=118-sg*d*PX;
+  L.push(`<line x1="${150-w}" x2="${150+w}" y1="${y}" y2="${y}"/>`);if(d%10===0)L.push(`<text x="${150-w-4}" y="${y+3.5}" text-anchor="end" stroke="none">${d}</text><text x="${150+w+4}" y="${y+3.5}" stroke="none">${d}</text>`)}}
+ $('ladder').innerHTML=L.join('');
+ const RS=[];for(const a of [-60,-45,-30,-20,-10,10,20,30,45,60]){const t=(a-90)*D,r1=72,r2=a%30===0?62:66;RS.push(`<line x1="${150+r1*Math.cos(t)}" y1="${118+r1*Math.sin(t)}" x2="${150+r2*Math.cos(t)}" y2="${118+r2*Math.sin(t)}"/>`)}
+ RS.push(`<path d="M${150+72*Math.cos(-150*D)} ${118+72*Math.sin(-150*D)} A72 72 0 0 1 ${150+72*Math.cos(-30*D)} ${118+72*Math.sin(-30*D)}"/>`);$('rollS').innerHTML=RS.join('');
+ const ST=[];for(let k=0;k<=70;k++){const y=118-k*SP;ST.push(`<line x1="${k%5?52:48}" x2="58" y1="${y}" y2="${y}" stroke-width="1.2"/>`);if(k%10===0)ST.push(`<text x="44" y="${y+4}" text-anchor="end" stroke="none">${k}</text>`)}
+ ST.push(`<rect x="54" y="${118-70*SP}" width="4" height="${45*SP}" fill="#ff3d5a" stroke="none"/>`,`<path d="M58 ${118-25*SP-5} L52 ${118-25*SP} L58 ${118-25*SP+5}" fill="#ff4fd8" stroke="none"/>`);
+ $('spdT').innerHTML=ST.join('');
+ const AT=[];for(let m=-200;m<=2600;m+=5){const y=118-m*AP;AT.push(`<line x1="242" x2="${m%10?246:250}" y1="${y}" y2="${y}" stroke-width="1.2"/>`);if(m%20===0)AT.push(`<text x="254" y="${y+4}" stroke="none">${m}</text>`)}
+ $('altT').innerHTML=AT.join('');
+ const HT=[];for(let d=-360;d<=720;d+=5){const x=150+d*HP,n=((d%360)+360)%360;HT.push(`<line x1="${x}" x2="${x}" y1="226" y2="${d%10?230:234}" stroke-width="1.2"/>`);
+  if(d%30===0)HT.push(`<text x="${x}" y="244" text-anchor="middle" stroke="none">${n===0?'N':n===90?'E':n===180?'S':n===270?'W':String(n/10).padStart(2,'0')}</text>`)}
+ $('hdgT').innerHTML=HT.join('')}
+function drawPFD(hd){const pitch=Math.atan(S.grade/100)/D;
+ $('pfdH').setAttribute('transform',`rotate(${-S.lean} 150 118) translate(0 ${Math.max(-40,Math.min(40,pitch))*PX})`);
+ $('pfdPtr').setAttribute('transform',`rotate(${-S.lean} 150 118)`);
+ $('spdT').setAttribute('transform',`translate(0 ${Math.min(70,S.speed)*SP})`);
+ $('altT').setAttribute('transform',`translate(0 ${Math.max(-200,Math.min(2600,altV||0))*AP})`);
+ const h=((hd%360)+360)%360;$('hdgT').setAttribute('transform',`translate(${-h*HP} 0)`)}
+
+// ---------- compass tape ----------
+const DIRS=['N','NE','E','SE','S','SW','W','NW'];
+$('tape').innerHTML=Array.from({length:216},(_,i)=>{const d=(i*5)%360;return `<span style="display:inline-block;width:20px;text-align:center">${d%45===0?`<b style="color:#38e8ff">${DIRS[d/45]}</b>`:d%15===0?'|':'·'}</span>`}).join('');
+
+// ---------- detailed vector map (demo world, metres; y = south) ----------
+let seed=7;const rnd=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const xL=y=>-310+28*Math.sin(y/260), xR=y=>-180+22*Math.sin(y/310+1);
+const R=[[0,500],[0,-450],[330,-450],[330,-900],[160,-900],[160,-1350],[500,-1350]];
+const NAMES=['Seokgye-ro','Soseok-ro','Park lane','School road','Market road','Destination'];
+const seg=[];let TOTAL=0;for(let i=1;i<R.length;i++){const d=Math.hypot(R[i][0]-R[i-1][0],R[i][1]-R[i-1][1]);seg.push(d);TOTAL+=d}
+{
+ const W=[];const Y0=800,Y1=-2400;
+ W.push(`<rect x="-1400" y="-2600" width="2800" height="3600" fill="#060d13"/>`);
+ // hills west of river
+ [[-720,-700,300],[-760,-1700,260],[-700,350,220]].forEach(([cx,cy,b])=>{for(let k=1;k<=7;k++){const pts=[];for(let a=0;a<=360;a+=12){const r=b*k/7*(1+.12*Math.sin(5*a*D+k));pts.push((cx+r*Math.cos(a*D)).toFixed(0)+','+(cy+r*.8*Math.sin(a*D)).toFixed(0))}
+  W.push(`<polygon points="${pts.join(' ')}" fill="${k==1?'#0a2a24':'none'}" stroke="#1e5a4c" stroke-opacity="${.25+k*.05}" stroke-width="1.4"/>`)}});
+ // river
+ const L1=[],R1=[];for(let y=Y0;y>=Y1;y-=50){L1.push(xL(y).toFixed(0)+','+y);R1.push(xR(y).toFixed(0)+','+y)}
+ W.push(`<polygon points="${L1.concat(R1.reverse()).join(' ')}" fill="url(#wv)" stroke="#1c5f8a" stroke-width="2"/>`);
+ // west riverside road
+ const WR=[];for(let y=Y0;y>=Y1;y-=50)WR.push((xL(y)-34).toFixed(0)+','+y);
+ W.push(`<polyline points="${WR.join(' ')}" fill="none" stroke="#13212b" stroke-width="12"/>`);
+ // streets
+ const V=[0,160,330,500,680,860];
+ const H=[];for(let y=750;y>=-2250;y-=150)H.push(y);
+ const roadsV=V.map(x=>`<line x1="${x}" y1="${Y0}" x2="${x}" y2="${Y1}" stroke="${x?'#13212b':'#1a2e3a'}" stroke-width="${x?13:28}"/>`);
+ const roadsH=H.map(y=>`<line x1="${(xR(y)+30).toFixed(0)}" y1="${y}" x2="1000" y2="${y}" stroke="#13212b" stroke-width="11"/>`);
+ // blocks with buildings
+ const xs=[null,...V];
+ for(let j=0;j<H.length-1;j++){const yA=H[j+1]+8,yB=H[j]-8;
+  for(let i=0;i<xs.length-1;i++){
+   const xa=(xs[i]==null?xR((yA+yB)/2)+44:xs[i]+(xs[i]?9:17)),xb=xs[i+1]-(xs[i+1]?9:17);
+   if(xb-xa<30)continue;
+   if((i===3&&j===10)||rnd()<.1){W.push(`<rect x="${xa}" y="${yA}" width="${xb-xa}" height="${yB-yA}" fill="url(#pk)" stroke="#2b6b55" stroke-opacity=".5"/>`);
+    if(i===3&&j===10)W.push(`<text x="${(xa+xb)/2}" y="${(yA+yB)/2}" text-anchor="middle" fill="#5fbf98" font-size="15" font-weight="700">SEOKGYE PARK</text>`);continue}
+   if(rnd()<.18){const ay=(yA+yB)/2;W.push(`<line x1="${xa}" y1="${ay}" x2="${xb}" y2="${ay}" stroke="#0f1a22" stroke-width="5"/>`)}
+   const cols=1+Math.floor(rnd()*3),rows=1+Math.floor(rnd()*2),cw=(xb-xa)/cols,rh=(yB-yA)/rows;
+   for(let c=0;c<cols;c++)for(let r=0;r<rows;r++){
+    if(rnd()<.12){W.push(`<rect x="${xa+c*cw+5}" y="${yA+r*rh+5}" width="${cw-10}" height="${rh-10}" fill="none" stroke="#3a4349" stroke-dasharray="3 4"/>`);continue}
+    const w=(cw-10)*(.65+rnd()*.35),h=(rh-10)*(.6+rnd()*.4),x=xa+c*cw+5+(cw-10-w)*rnd(),y=yA+r*rh+5+(rh-10-h)*rnd(),tall=rnd()<.18;
+    W.push(`<rect x="${x.toFixed(0)}" y="${y.toFixed(0)}" width="${w.toFixed(0)}" height="${h.toFixed(0)}" fill="${tall?'#10283a':'#0c1b26'}" stroke="${tall?'#38e8ff':'#2d6f8c'}" stroke-opacity="${tall?.7:.9}"/>`);
+    if(tall)W.push(`<line x1="${x.toFixed(0)}" y1="${y.toFixed(0)}" x2="${(x+w).toFixed(0)}" y2="${(y+h).toFixed(0)}" stroke="#38e8ff" stroke-opacity=".18"/>`)}
+  }}
+ W.push(...roadsH,...roadsV);
+ W.push(`<line x1="0" y1="${Y0}" x2="0" y2="${Y1}" stroke="#8ab8ff" stroke-opacity=".45" stroke-width="1.5" stroke-dasharray="14 12"/>`);
+ // bridge
+ W.push(`<line x1="${(xL(-450)-34).toFixed(0)}" y1="-450" x2="0" y2="-450" stroke="#1a2e3a" stroke-width="16"/><line x1="${(xL(-450)-30).toFixed(0)}" y1="-459" x2="${xR(-450).toFixed(0)}" y2="-459" stroke="#8ab8ff" stroke-opacity=".5"/><line x1="${(xL(-450)-30).toFixed(0)}" y1="-441" x2="${xR(-450).toFixed(0)}" y2="-441" stroke="#8ab8ff" stroke-opacity=".5"/>`);
+ // riverside bike path
+ const BP=[];for(let y=Y0;y>=Y1;y-=50)BP.push((xR(y)+16).toFixed(0)+','+y);
+ W.push(`<polyline points="${BP.join(' ')}" fill="none" stroke="#ff8a3d" stroke-width="5" stroke-opacity=".85"/>`);
+ // labels
+ const lbl=(x,y,t,c='#6fb3bf',s=13,rot=0)=>W.push(`<text x="${x}" y="${y}" fill="${c}" font-size="${s}" font-weight="600" text-anchor="middle" transform="rotate(${rot} ${x} ${y})">${t}</text>`);
+ [[200],[-700],[-1600]].forEach(([y])=>lbl(-22,y,'SEOKGYE-RO','#8ab8ff',14,-90));
+ [[-300],[-1100],[-1900]].forEach(([y])=>lbl((xL(y)+xR(y))/2,y,'YANGSAN-CHEON','#3f8fc0',16,-90));
+ [[-200],[-1300]].forEach(([y])=>lbl(xR(y)+30,y,'BIKE PATH','#ff8a3d',11,-90));
+ lbl(-120,-468,'SOSEOK BRIDGE','#8ab8ff',12);
+ lbl(250,-466,'SOSEOK-RO');lbl(250,-916,'SCHOOL RD');lbl(420,-1366,'MARKET RD');lbl(346,-680,'PARK LN','#6fb3bf',12,-90);
+ const POI=[[60,-300,'CU'],[400,-560,'SCHOOL'],[230,-1060,'MART'],[600,-200,'CLINIC'],[80,-1600,'CAFE'],[560,-1500,'LIBRARY'],[240,150,'GAS']];
+ POI.forEach(([x,y,t])=>W.push(`<g transform="translate(${x} ${y})"><path d="M0 -7 L7 0 L0 7 L-7 0Z" fill="#0c0e10" stroke="#38e8ff"/><text x="12" y="5" fill="#e3fbff" font-size="13" font-weight="700">${t}</text></g>`));
+ // route
+ const rp=R.map(p=>p.join(',')).join(' ');
+ W.push(`<polyline points="${rp}" fill="none" stroke="#38e8ff" stroke-width="34" stroke-opacity=".22" stroke-linejoin="round"/>`);
+ W.push(`<polyline points="${rp}" fill="none" stroke="#38e8ff" stroke-width="11" stroke-linejoin="round"/><polyline points="${rp}" fill="none" stroke="#e8fdff" stroke-width="3" stroke-linejoin="round" stroke-dasharray="18 14"><animate attributeName="stroke-dashoffset" from="64" to="0" dur="1.1s" repeatCount="indefinite"/></polyline>`);
+ const E=R.at(-1);W.push(`<circle cx="${E[0]}" cy="${E[1]}" r="22" fill="none" stroke="#ff3d5a" stroke-width="3"><animate attributeName="r" values="14;28;14" dur="1.6s" repeatCount="indefinite"/></circle><circle cx="${E[0]}" cy="${E[1]}" r="7" fill="#ff3d5a"/>`);
+ $('world').innerHTML=W.join('');
+}
+let zoom=1;
+$('zin').addEventListener('click',()=>{zoom=Math.min(2.2,zoom*1.25);if(lmap)lmap.zoomIn()});
+$('zout').addEventListener('click',()=>{zoom=Math.max(.5,zoom/1.25);if(lmap)lmap.zoomOut()});
+
+function routePos(d){let i=0;while(i<seg.length-1&&d>seg[i]){d-=seg[i];i++}
+ const a=R[i],b=R[i+1],t=Math.min(d/seg[i],1);
+ return{x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t,h:(Math.atan2(b[0]-a[0],-(b[1]-a[1]))/D+360)%360,i,left:seg[i]-d}}
+
+// ---------- IMU (device motion) ----------
+let hasGyro=null,turnRate=0,lastHdg=null,U=[0,0,9.81],LA=[0,0,0],RAW=null,lastMotion=0,sensorsOn=false,F=null,autoT=0,compass=null,sampling=null;
+function frame(){if(F)return F;if(!CFG.up0)return null;const up=nrm(CFG.up0);
+ let f=sub([0,0,-1],sc(up,dot([0,0,-1],up)));if(len(f)<.3)f=sub([0,1,0],sc(up,dot([0,1,0],up)));f=nrm(f);
+ return F={up,f,s:crs(f,up)}}
+function onMotion(e){const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;
+ const rr=e.rotationRate;if(hasGyro!==true)hasGyro=!!(rr&&rr.alpha!=null);
+ RAW=[g.x,g.y,g.z];const a=CFG.smooth;U=[U[0]+a*(g.x-U[0]),U[1]+a*(g.y-U[1]),U[2]+a*(g.z-U[2])];
+ const l=e.acceleration;const la=(l&&l.x!=null)?[l.x,l.y,l.z]:sub(RAW,U);LA=[LA[0]+.3*(la[0]-LA[0]),LA[1]+.3*(la[1]-LA[1]),LA[2]+.3*(la[2]-LA[2])];
+ lastMotion=performance.now();if(sampling)sampling.push(RAW);
+ if(!CFG.up0){if(!autoT)autoT=lastMotion;else if(lastMotion-autoT>1500){CFG.up0=[...U];F=null;toast('IMU auto-levelled. Use CAL for an accurate zero.')}}}
+function onOrient(e){let h=e.webkitCompassHeading;if(h==null&&e.absolute&&e.alpha!=null)h=(360-e.alpha)%360;if(h!=null&&!isNaN(h))compass=h}
+function readIMU(){const fr=frame();if(!fr)return null;const u=nrm(U);
+ const lean=Math.atan2(dot(u,fr.s),dot(u,fr.up))/D*(CFG.invL?-1:1);
+ const pitch=Math.atan2(dot(u,fr.f),dot(u,fr.up));
+ return{lean,grade:-Math.tan(pitch)*100*(CFG.invG?-1:1),lon:dot(LA,fr.f)/9.81,lat:dot(LA,fr.s)/9.81}}
+async function enableSensors(){
+ if(sensorsOn)return true;
+ try{if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){const r=await DeviceMotionEvent.requestPermission();if(r!=='granted'){toast('Motion permission denied.');return false}}
+  if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){try{await DeviceOrientationEvent.requestPermission()}catch(_){}}}catch(_){}
+ addEventListener('devicemotion',onMotion);
+ if('ondeviceorientationabsolute' in window)addEventListener('deviceorientationabsolute',onOrient);else addEventListener('deviceorientation',onOrient);
+ sensorsOn=true;
+ setTimeout(()=>{if(!lastMotion){$('imuChip').textContent='IMU BLOCKED';$('imuChip').className='chip opt bad';
+  toast(window.isSecureContext?'No motion data. This screen may block sensors — open the hosted https page on the tablet.':'Motion sensors need an https:// page.')}},2000);
+ return true}
+
+// ---------- GPS ----------
+let altT=null,hasAlt=false,altV=0,watchId=null,lastFix=null,gpsSpeed=0,gpsHdg=null,curLL=null,lmap=null,trail=[],trailLine=null,wakeLock=null,lastFixT=0;
+const hav=(a,b)=>{const R0=6371000,dl=(b[0]-a[0])*D,dn=(b[1]-a[1])*D,x=Math.sin(dl/2)**2+Math.cos(a[0]*D)*Math.cos(b[0]*D)*Math.sin(dn/2)**2;return 2*R0*Math.asin(Math.sqrt(x))};
+function onPos(p){const c=p.coords,t=p.timestamp,ll=[c.latitude,c.longitude];S.acc=c.accuracy;lastFixT=performance.now();
+ if(c.altitude!=null&&!isNaN(c.altitude)){altT=c.altitude;hasAlt=true}
+ if(c.speed!=null&&!isNaN(c.speed))gpsSpeed=c.speed*3.6;
+ if(lastFix){const d=hav(lastFix.ll,ll),dt=(t-lastFix.t)/1000;
+  if(c.accuracy<35&&d>3){S.trip+=d/1000;if(c.speed==null&&dt>0)gpsSpeed=d/dt*3.6;
+   const bh=(Math.atan2(Math.sin((ll[1]-lastFix.ll[1])*D)*Math.cos(ll[0]*D),Math.cos(lastFix.ll[0]*D)*Math.sin(ll[0]*D)-Math.sin(lastFix.ll[0]*D)*Math.cos(ll[0]*D)*Math.cos((ll[1]-lastFix.ll[1])*D))/D+360)%360;
+   gpsHdg=(c.heading!=null&&!isNaN(c.heading))?c.heading:bh;lastFix={ll,t};trail.push(ll);if(trailLine)trailLine.setLatLngs(trail)}}
+ else lastFix={ll,t};
+ const first=!curLL;curLL=ll;$('wait').style.display='none';if(lmap)lmap.setView(ll,first?17:lmap.getZoom(),{animate:false})}
+function onPosErr(e){$('gpsChip').textContent='GPS ERROR';$('gpsChip').className='chip opt bad';if(e.code===1&&!curLL)goSim();
+ toast(e.code===1?'Location blocked. Open the hosted https page and allow location for this site.':'GPS signal not available yet. Go outside with a clear sky.')}
+function initLeaflet(){if(lmap||!window.L)return;
+ lmap=L.map('lmap',{zoomControl:false,attributionControl:false,dragging:false,scrollWheelZoom:false,doubleClickZoom:false,touchZoom:false,keyboard:false,boxZoom:false}).setView(curLL||[37.5665,126.978],17);
+ const tl=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abc'}).addTo(lmap);
+ let errs=0;tl.on('tileerror',()=>{if(++errs===6)toast('Map tiles blocked here. They load on your hosted page with internet.')});
+ trailLine=L.polyline(trail,{color:'#ff8a3d',weight:5,opacity:.9}).addTo(lmap)}
+async function goLive(){
+ if(!window.isSecureContext)toast('GPS and motion need an https:// page (e.g. GitHub Pages). Plain http:// IP addresses are blocked.',7000);
+ await enableSensors();
+ if(!navigator.geolocation){toast('This browser has no GPS access.');}
+ else watchId=navigator.geolocation.watchPosition(onPos,onPosErr,{enableHighAccuracy:true,maximumAge:1000,timeout:20000});
+ S.mode='live';S.trip=0;S.time=0;S.max=0;S.maxLean=0;S.peakG=0;trail=[];lastFix=null;
+ $('modeChip').textContent='LIVE';$('liveBtn').textContent='SIM';$('liveBtn').classList.remove('pri');
+ $('vmap').style.display='none';$('lrot').style.display='block';$('osm').style.display='block';if(!curLL)$('wait').style.display='block';
+ initLeaflet();if(lmap)setTimeout(()=>lmap.invalidateSize(),50);
+ try{wakeLock=await navigator.wakeLock.request('screen')}catch(_){}}
+function goSim(){if(watchId!=null)navigator.geolocation.clearWatch(watchId);watchId=null;S.mode='sim';
+ $('modeChip').textContent='SIM RIDE';$('liveBtn').textContent='GO LIVE';$('liveBtn').classList.add('pri');
+ $('vmap').style.display='';$('lrot').style.display='none';$('osm').style.display='none';$('wait').style.display='none';
+ try{wakeLock&&wakeLock.release()}catch(_){}}
+$('liveBtn').addEventListener('click',()=>{const m=S.mode==='sim'?'live':'sim';try{localStorage.setItem('velohud.mode',m)}catch(_){}m==='live'?goLive():goSim()});
+let pref='live';try{pref=localStorage.getItem('velohud.mode')||'live'}catch(_){}
+if(pref==='live'&&window.isSecureContext&&navigator.geolocation)goLive();
+
+// ---------- simulation ----------
+let along=0,simHdg=0,simSpd=0,tt=0;
+function simStep(dt){
+ const p=routePos(along);
+ const target=p.left<70&&p.i<seg.length-1?11:p.left<70?6:23+2*Math.sin(tt/7);
+ const prev=simSpd;simSpd+=Math.max(-7*dt,Math.min(1.6*dt,target-simSpd));
+ const dh=((p.h-simHdg+540)%360)-180,rate=Math.max(-55,Math.min(55,dh*2.2));simHdg=(simHdg+rate*dt+360)%360;
+ along+=simSpd/3.6*dt*2;if(along>=TOTAL){along=0;simSpd=0}
+ const v=simSpd/3.6;S.speed=simSpd;S.hdg=simHdg;S.alt=120+35*Math.sin(along/300)+6*Math.sin(along/90);
+ S.lean=Math.atan(v*rate*D/9.81)/D+1.5*Math.sin(tt*1.7);S.grade=3.5*Math.sin(along/420);
+ S.lon=(simSpd-prev)/dt/3.6/9.81;S.lat=v*rate*D/9.81;S.acc=null;
+ S.trip+=v*dt*2/1000;return p}
+
+// ---------- calibration dialog ----------
+const dlg=$('dlg');
+function syncCal(){$('cSrc').value=CFG.leanSrc||'auto';$('cInvL').checked=CFG.invL;$('cInvG').checked=CFG.invG;$('cSmooth').value=CFG.smooth;$('cBrake').value=CFG.brake;
+ $('cSmoothV').textContent=(+CFG.smooth).toFixed(2);$('cBrakeV').textContent=(+CFG.brake).toFixed(2)+' g'}
+$('calBtn').addEventListener('click',()=>{syncCal();dlg.classList.add('open');$('cClose').focus()});
+$('cClose').addEventListener('click',()=>dlg.classList.remove('open'));
+dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.classList.remove('open')});
+addEventListener('keydown',e=>{if(e.key==='Escape')dlg.classList.remove('open')});
+$('cEnable').addEventListener('click',async()=>{await enableSensors();$('calMsg').textContent='Sensors on. Step 2: hold the bike level and still, then press CALIBRATE LEVEL.'});
+$('cSrc').addEventListener('change',e=>{CFG.leanSrc=e.target.value;save()});
+$('cInvL').addEventListener('change',e=>{CFG.invL=e.target.checked;save()});
+$('cInvG').addEventListener('change',e=>{CFG.invG=e.target.checked;save()});
+$('cSmooth').addEventListener('input',e=>{CFG.smooth=+e.target.value;$('cSmoothV').textContent=CFG.smooth.toFixed(2);save()});
+$('cBrake').addEventListener('input',e=>{CFG.brake=+e.target.value;$('cBrakeV').textContent=CFG.brake.toFixed(2)+' g';save()});
+$('cReset').addEventListener('click',()=>{CFG={up0:null,invL:false,invG:false,smooth:0.15,brake:0.25,leanSrc:'auto'};F=null;autoT=0;save();syncCal();$('calMsg').textContent='Calibration reset.'});
+$('cLevel').addEventListener('click',async()=>{
+ await enableSensors();const msg=$('calMsg'),bar=$('cProg');
+ if(performance.now()-lastMotion>1000){msg.textContent='No motion data yet. On the tablet, open the https page and allow motion sensors.';return}
+ let n=3;msg.textContent=`Hold still… ${n}`;
+ const cd=setInterval(()=>{n--;if(n>0){msg.textContent=`Hold still… ${n}`;return}clearInterval(cd);
+  sampling=[];msg.textContent='Sampling…';const t0=performance.now();
+  const pr=setInterval(()=>{const k=(performance.now()-t0)/2000;bar.style.width=Math.min(100,k*100)+'%';
+   if(k>=1){clearInterval(pr);const s=sampling;sampling=null;
+    if(!s.length){msg.textContent='No samples received. Try again.';return}
+    const avg=s.reduce((a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],[0,0,0]).map(x=>x/s.length);
+    const spread=Math.max(...s.map(r=>len(sub(r,avg))));
+    if(spread>1.5){msg.textContent='Too much movement. Keep the bike still and try again.';bar.style.width='0';return}
+    CFG.up0=avg;F=null;U=[...avg];save();msg.textContent=`Level saved (${s.length} samples). Lean and grade now read 0 here.`}},50)},1000)});
+
+// ---------- fullscreen ----------
+$('fsBtn').addEventListener('click',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(_){toast('Full screen is not allowed here. Use "Add to Home screen" on the tablet.')}});
+
+// ---------- render ----------
+let last=performance.now(),uiT=0,brakeT=0,gpts=[],prevSpd=0;
+function frameLoop(now){
+ const dt=Math.min((now-last)/1000,.2);last=now;tt+=dt;
+ let p=null;
+ if(S.mode==='sim')p=simStep(dt);
+ else{
+  const imu=readIMU();if(imu){S.lean=imu.lean;S.grade=imu.grade;S.lon=imu.lon;S.lat=imu.lat}
+  const stale=performance.now()-lastFixT>5000;S.speed=stale?0:gpsSpeed;
+  if(altT!=null)S.alt=altT;
+  const moving=S.speed>4;S.hdg=moving&&gpsHdg!=null?gpsHdg:(compass!=null?compass:S.hdg);
+  // no gyroscope (e.g. Galaxy Tab A7 Lite): accelerometer can't see lean in a turn, so use speed x turn rate
+  if(lastHdg!=null&&dt>0){const dh=((S.hdg-lastHdg+540)%360)-180;turnRate+=.08*(Math.max(-90,Math.min(90,dh/dt))-turnRate)}lastHdg=S.hdg;
+  // lean source: tilt = accelerometer, turn = speed x turn rate (needed without gyro while riding)
+  const src=CFG.leanSrc||'auto',v=S.speed/3.6,turnLean=Math.atan(v*turnRate*D/9.81)/D;
+  const useTurn=src==='turn'||(src==='auto'&&(hasGyro===false||!imu)&&S.speed>=6);
+  if(useTurn){S.lean=turnLean;S.lat=v*turnRate*D/9.81}else if(!imu){S.lean=0}
+  if(!imu){const dv=(S.speed-prevSpd)/dt/3.6/9.81;S.lon+=.2*(dv-S.lon)}
+ }
+ prevSpd=S.speed;
+ if(S.alt!=null){if(!altV)altV=S.alt;altV+=(S.alt-altV)*Math.min(1,dt*2.5)}
+ const decel=Math.max(0,-S.lon),gt=Math.hypot(S.lon,S.lat);
+ if(decel>CFG.brake){brakeT+=dt;if(brakeT>.15)S.brake=true}else{brakeT=0;if(decel<CFG.brake*.6)S.brake=false}
+ if(S.speed>1.5)S.time+=dt;
+ S.max=Math.max(S.max,S.speed);S.maxLean=Math.max(S.maxLean,Math.abs(S.lean));S.peakG=Math.max(S.peakG,gt);
+
+ // map
+ const hd=S.hdg;
+ if(S.mode==='sim'){const svg=$('vmap'),W=svg.clientWidth,H=svg.clientHeight,k=Math.min(W,H)/620*zoom,q=routePos(along);
+  $('world').setAttribute('transform',`translate(${W/2} ${H/2}) scale(${k}) rotate(${-hd}) translate(${-q.x} ${-q.y})`)}
+ else $('lrot').style.transform=`rotate(${-hd}deg)`;
+ const tw=$('tape').parentNode.clientWidth;$('tape').style.left=(tw/2-(360+hd)/5*20-10)+'px';
+
+ // gauges every frame (cheap)
+ $('spFill').setAttribute('stroke-dasharray',`${Math.min(S.speed/40,1)*100} 100`);
+ $('needle').setAttribute('transform',`rotate(${ang(S.speed)/D+90} 150 135)`);
+ drawPFD(hd);
+
+ uiT+=dt;if(uiT>.15){uiT=0;
+  $('spd').textContent=Math.round(S.speed);
+  {const ov=S.speed>25;$('lim').setAttribute('fill',ov?'#fff':'#ff6b7f');$('limBox').setAttribute('fill',ov?'#ff2d4a':'#2a0810')}
+  $('alt').textContent=(S.mode==='live'&&!hasAlt)?'-- m':Math.round(altV)+' m';
+  $('hdg').textContent=String(Math.round(hd)%360).padStart(3,'0')+'°';
+  $('acc').textContent=S.mode==='sim'?'SIM':S.acc!=null?'±'+Math.round(S.acc)+' m':'WAIT';
+  $('lean').textContent=Math.round(Math.abs(S.lean))+'°'+(S.lean>1?' R':S.lean<-1?' L':'');
+  $('grade').textContent=S.grade.toFixed(1)+'%';
+  $('gf').textContent=decel.toFixed(2)+' g';$('gtot').textContent=gt.toFixed(2)+' g';
+  $('brk').classList.toggle('on',S.brake);
+  $('spdRd').textContent=Math.round(S.speed);$('spdRd').setAttribute('fill',S.speed>25?'#ffb000':'#fff');
+  const noAlt=S.mode==='live'&&!hasAlt;$('altRd').textContent=noAlt?'----':Math.round(altV);$('altSrc').textContent=noAlt?'NO GPS ALT':S.mode==='sim'?'SIM · M':'GPS · M';$('altSrc').setAttribute('fill',noAlt?'#ffb000':'#8b979d');$('hdgRd').textContent=String(Math.round(hd)%360).padStart(3,'0');
+  {const fix=performance.now()-lastFixT<5000;$('fma1').textContent=S.mode==='sim'?'SIM':fix?'GPS':'NO GPS';$('fma1').setAttribute('fill',S.mode==='live'&&!fix?'#ffb000':'#9ff1ff')}
+  $('fma2').textContent=S.brake?'BRAKE':S.mode==='sim'?'IMU':hasGyro===false?'ACCEL':CFG.up0?'IMU CAL':'IMU';$('fma2').setAttribute('fill',S.brake?'#ff3d5a':'#9ff1ff');
+  $('fma3').textContent=S.mode==='sim'?'ROUTE':'TRAIL';$('fma4').textContent=noAlt?'NO ALT':'ALT';$('fma4').setAttribute('fill',noAlt?'#ffb000':'#9ff1ff');
+
+  // chips
+  if(S.mode==='live'){const ok=performance.now()-lastFixT<5000;$('gpsChip').textContent=ok?'GPS LOCK':'GPS SEARCH';$('gpsChip').className='chip opt '+(ok?'on':'bad')}
+  else{$('gpsChip').textContent='GPS SIM';$('gpsChip').className='chip opt'}
+  if(lastMotion&&performance.now()-lastMotion<1500){$('imuChip').textContent=(hasGyro===false?'ACCEL ':'IMU ')+(CFG.up0?'CAL':'RAW');$('imuChip').className='chip opt on'}
+  // turn banner + eta
+  if(S.mode==='sim'&&p){
+   if(p.i<seg.length-1){const a=R[p.i],b=R[p.i+1],c=R[p.i+2],cr=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);
+    $('arTurn').style.display='';$('arUp').style.display='none';$('arrowg').setAttribute('transform',cr>0?'translate(48 0) scale(-1 1)':'');$('tname').textContent=(cr>0?'RIGHT onto ':'LEFT onto ')+NAMES[p.i+1]}
+   else{$('arTurn').style.display='none';$('arUp').style.display='';$('arrowg').setAttribute('transform','');$('tname').textContent='Destination ahead'}
+   $('tdist').textContent=Math.round(p.left/10)*10+' m';
+   const rem=TOTAL-along,arr=new Date(Date.now()+rem/Math.max(S.speed/3.6,1)/2*1000);
+   $('eta').innerHTML=`<span><span class="lab">ARRIVE </span><b class="v">${arr.toTimeString().slice(0,5)}</b></span><span><span class="lab">REMAIN </span><b class="v">${(rem/1000).toFixed(2)} km</b></span><span class="lab">Demo route</span>`;
+  }else if(S.mode==='live'){
+   $('arTurn').style.display='none';$('arUp').style.display='';$('arrowg').setAttribute('transform','');$('tdist').textContent=DIRS[Math.round(hd/45)%8]+' '+String(Math.round(hd)%360).padStart(3,'0')+'°';
+   $('tname').textContent='FREE RIDE · trail recording';
+   $('eta').innerHTML=`<span><span class="lab">TRAIL </span><b class="v">${trail.length} pts</b></span><span><span class="lab">ACC </span><b class="v">${S.acc!=null?'±'+Math.round(S.acc)+' m':'--'}</b></span><span class="lab">OSM map</span>`;
+  }
+  // rings
+  const m=Math.floor(S.time/60),s=Math.floor(S.time%60),avg=S.time>5?S.trip/(S.time/3600):0;
+  setRing(0,S.trip.toFixed(2),S.trip/20*100);
+  setRing(1,S.time>=3600?`${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`:`${m}:${String(s).padStart(2,'0')}`,m/60*100);
+  setRing(2,avg.toFixed(1),avg/40*100);setRing(3,S.max.toFixed(1),S.max/40*100);
+  setRing(4,Math.round(S.maxLean),S.maxLean/45*100);setRing(5,S.peakG.toFixed(2),S.peakG*100);
+  // calibration live readout
+  if(dlg.classList.contains('open')){const r=readIMU(),on=performance.now()-lastMotion<1500;
+   $('cSens').textContent=on?(hasGyro===false?'NO GYRO':'LIVE'):sensorsOn?'NO DATA':'OFF';
+   $('cLean').textContent=r&&on?r.lean.toFixed(1)+'°':'--';$('cGrade').textContent=r&&on?r.grade.toFixed(1)+'%':'--'}
+  $('clock').textContent=new Date().toTimeString().slice(0,5);
+ }
+ requestAnimationFrame(frameLoop)}
+requestAnimationFrame(frameLoop);
+setTimeout(()=>$('boot').classList.add('gone'),matchMedia('(prefers-reduced-motion:reduce)').matches?0:1500);
+}
+</script>
+</body>
+</html>
